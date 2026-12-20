@@ -15,30 +15,23 @@ MCP server that exposes [twitterapi.io](https://twitterapi.io) endpoints as tool
 
 ## Quick Start
 
-### 1. Get an API key
-Visit https://twitterapi.io/dashboard and obtain your `x-api-key`.
+TwitterAPI.io shut down on December 19, 2026. Its original calls return HTTP 410.
+To run the two read tools, set `X_READ_PROVIDER=blipbird` and `BLIPBIRD_API_KEY`
+in the server environment and restart. This optional provider bills reads. The
+mentions tool uses Latest ordering only and converts ISO dates to Unix seconds.
+Start pagination without a cursor when changing hosts. The result limit is
+local and does not reduce the cost of the page.
 
-### 2. Cookies + proxy for write actions
+This mode rejects create and delete before reading login cookies or proxy settings.
+Remove both new variables to restore the legacy configuration. It cannot restore
+service at the retired host.
 
-`create_tweet` and `delete_tweet` authenticate with your account's own session
-cookies. From a browser logged into X, open DevTools → Application → Cookies →
-`https://x.com` and copy the `auth_token` and `ct0` values.
+### Legacy write settings (unavailable)
 
-| Variable | Required | Description |
-|----------|----------|-------------|
-| `TWITTERAPI_IO_KEY` | always | twitterapi.io API key |
-| `TWITTERAPI_IO_AUTH_TOKEN` | writes | `auth_token` cookie from a logged-in X session |
-| `TWITTERAPI_IO_CT0` | writes | `ct0` cookie from the same session |
-| `TWITTERAPI_IO_PROXY` | writes | Residential proxy, `http://user:pass@ip:port` (required by the write endpoints) |
+The original write tools require TwitterAPI.io, which no longer processes requests.
+Leave its legacy key, cookie and proxy variables unset for read-only use.
 
-The server derives the `login_cookies` value twitterapi.io expects from
-`auth_token` + `ct0`. These cookies expire over time (typically weeks); when a
-write starts returning an auth error, refresh them from the browser.
-
-**The API key alone is enough for the read tools.** Add the cookie/proxy vars
-only if you need write actions.
-
-### 3. Add to your MCP host
+### Add to your MCP host
 
 **Claude Desktop** (`%APPDATA%\Claude\claude_desktop_config.json` on Windows,
 `~/Library/Application Support/Claude/claude_desktop_config.json` on macOS):
@@ -50,10 +43,8 @@ only if you need write actions.
       "command": "npx",
       "args": ["-y", "@pedrot95dev/twitterapi.mcp"],
       "env": {
-        "TWITTERAPI_IO_KEY": "your_key_here",
-        "TWITTERAPI_IO_AUTH_TOKEN": "your_auth_token_cookie",
-        "TWITTERAPI_IO_CT0": "your_ct0_cookie",
-        "TWITTERAPI_IO_PROXY": "http://user:pass@ip:port"
+        "X_READ_PROVIDER": "blipbird",
+        "BLIPBIRD_API_KEY": "your_read_key"
       }
     }
   }
