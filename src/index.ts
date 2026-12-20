@@ -8,15 +8,23 @@ import "dotenv/config";
 const BASE_URL = "https://api.twitterapi.io";
 const DEFAULT_TIMEOUT_MS = 60_000;
 
+const compatibleReads = process.env.X_READ_PROVIDER === "blipbird";
+
 function getApiKey(): string {
-  const key = process.env.TWITTERAPI_IO_KEY;
-  if (!key) {
-    throw new Error(
-      "TWITTERAPI_IO_KEY environment variable is not set. " +
-        "Get your key at https://twitterapi.io/dashboard and set it.",
-    );
-  }
+  const name = compatibleReads ? "BLIPBIRD_API_KEY" : "TWITTERAPI_IO_KEY";
+  const key = process.env[name]?.trim();
+  if (!key) throw new Error(`${name} environment variable is not set.`);
   return key;
+}
+
+function timeParam(value?: string): string | undefined {
+  if (!compatibleReads || !value || /^\d{1,11}$/.test(value)) return value;
+  // The tool accepts dates, but the compatible endpoint requires Unix seconds.
+  const ms = Date.parse(value);
+  if (!/^\d{4}-\d{2}-\d{2}(?:T.*)?$/.test(value) || !Number.isFinite(ms) || ms < 0) {
+    throw new Error("Expected an ISO date or Unix seconds for the mentions time filter.");
+  }
+  return String(Math.floor(ms / 1000));
 }
 
 function cleanUsername(name: string): string {
@@ -57,7 +65,11 @@ async function apiFetch(
   path: string,
   opts: { params?: Record<string, string | undefined>; body?: unknown } = {},
 ): Promise<any> {
-  const url = new URL(`${BASE_URL}${path}`);
+  if (compatibleReads && (method !== "GET" || opts.body !== undefined)) {
+    throw new Error("The selected provider is read-only.");
+  }
+  const origin = compatibleReads ? "https://api.blipbird.com" : BASE_URL;
+  const url = new URL(`${origin}${path}`);
   if (opts.params) {
     for (const [k, v] of Object.entries(opts.params)) {
       if (v !== undefined && v !== null && v !== "") url.searchParams.set(k, v);
@@ -65,7 +77,7 @@ async function apiFetch(
   }
 
   const headers: Record<string, string> = { "x-api-key": getApiKey() };
-  const init: RequestInit = { method, headers };
+  const init: RequestInit = { method, headers, redirect: "error" };
   if (opts.body !== undefined) {
     headers["Content-Type"] = "application/json";
     init.body = JSON.stringify(opts.body);
@@ -76,13 +88,16 @@ async function apiFetch(
   init.signal = controller.signal;
   try {
     const resp = await fetch(url, init);
-    const text = await resp.text();
-    if (!resp.ok) {
-      throw new Error(
-        `twitterapi.io ${method} ${path} failed: ${resp.status} ${resp.statusText} — ${text.slice(0, 500)}`,
-      );
+    if (!compatibleReads && resp.status === 410) {
+      throw new Error("HTTP 410: TwitterAPI.io discontinued service. Retrying will not help.");
     }
-    return text ? JSON.parse(text) : {};
+    if (!resp.ok) throw new Error(`${url.host} ${method} ${path} failed: ${resp.status}`);
+    const text = await resp.text();
+    const data = text ? JSON.parse(text) : {};
+    if (method === "GET" && (data?.status === "error" || !Array.isArray(data?.tweets))) {
+      throw new Error(`${url.host} returned no usable tweet list for ${path}`);
+    }
+    return data;
   } finally {
     clearTimeout(timer);
   }
@@ -111,16 +126,19 @@ server.registerTool(
     },
   },
   async ({ user_name, since_time, until_time, cursor, query_type, limit }) => {
+    if (compatibleReads && query_type === "Relevance") {
+      throw new Error("The selected mentions provider supports only Latest ordering.");
+    }
     const username = cleanUsername(user_name);
     if (!username) throw new Error("user_name is required");
 
     const data = await apiFetch("GET", "/twitter/user/mentions", {
       params: {
         userName: username,
-        sinceTime: since_time,
-        untilTime: until_time,
+        sinceTime: timeParam(since_time),
+        untilTime: timeParam(until_time),
         cursor,
-        queryType: query_type ?? "Latest",
+        queryType: compatibleReads ? undefined : query_type ?? "Latest",
       },
     });
 
@@ -199,6 +217,7 @@ server.registerTool(
   async (a) => {
     if (!a.tweet_text) throw new Error("tweet_text is required");
 
+    if (compatibleReads) throw new Error("The selected provider is read-only.");
     const body: Record<string, unknown> = {
       tweet_text: a.tweet_text,
       login_cookies: buildLoginCookies(),
@@ -231,6 +250,7 @@ server.registerTool(
   async ({ tweet_id }) => {
     if (!tweet_id) throw new Error("tweet_id is required");
 
+    if (compatibleReads) throw new Error("The selected provider is read-only.");
     const body = {
       tweet_id,
       login_cookies: buildLoginCookies(),
